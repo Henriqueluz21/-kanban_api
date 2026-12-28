@@ -1,0 +1,18 @@
+# Ignorar arquivos de ambiente sensíveis
+.env
+
+# Ignorar arquivos de banco de dados (se houver)
+*.db
+*.sqlite
+
+# Ignorar arquivos de log
+*.log
+
+# Ignorar cache Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Ignorar arquivos de migração (se usar Alembic ou similar)
+alembic/
+versions/
