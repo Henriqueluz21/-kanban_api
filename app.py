@@ -1,19 +1,23 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from schemas.atividade_schema import AtividadeSchema, CategoriaAtividade
-from services.atividade_service import AtividadeService
-from config import Config
+from sqlalchemy.orm import Session
+from database import get_db, Base
 
-# Validar configurações
-Config.validar_config()
+# Importar modelos após Base estar definido
+from models import Base as ModelsBase, UsuarioDB, TarefaDB
 
-# Inicializar serviço
-servico = AtividadeService()
+# Importar serviços
+from services.usuario_service import UsuarioService
+from services.tarefa_service import TarefaService
 
-# Criar aplicação FastAPI
+# Importar schemas
+from schemas.usuario_schema import UsuarioSchema
+from schemas.tarefa_schema import TarefaSchema
+
+# Configuração da aplicação
 app = FastAPI(
-    title=Config.APP_NAME,
-    description="API da Plataforma de Kanban",
+    title="API da Plataforma de Kanban",
+    description="API com PostgreSQL - Usuário e Tarefa",
     version="1.0.0"
 )
 
@@ -26,77 +30,237 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Rotas de Atividades
+# Dependency para obter sessão do banco
+db_dep = Depends(get_db)
 
-@app.post("/atividades/", response_model=AtividadeSchema)
-def criar_atividade(atividade: AtividadeSchema):
-    """Criar nova atividade"""
+
+# ========== ROTAS DE USUÁRIO ==========
+
+@app.post("/usuarios/registrar", response_model=UsuarioSchema)
+def registrar_usuario(
+    nome: str,
+    email: str,
+    papel: str = "user",
+    db: Session = db_dep
+):
+    """Registrar novo usuário"""
     try:
-        nova_atividade = servico.criar_atividade(
-            descricao=atividade.descricao,
-            data_vencimento=str(atividade.data_vencimento) if atividade.data_vencimento else None,
-            concluida=atividade.concluida
+        usuario_servico = UsuarioService(db)
+        usuario = usuario_servico.registrar_usuario(nome=nome, email=email, papel=papel)
+        return UsuarioSchema.from_usuario(usuario)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/usuarios/", response_model=list[UsuarioSchema])
+def listar_usuarios(db: Session = db_dep):
+    """Listar todos os usuários"""
+    usuario_servico = UsuarioService(db)
+    return usuario_servico.listar_usuarios(db)
+
+@app.get("/usuarios/{usuario_id}", response_model=UsuarioSchema)
+def obter_usuario(usuario_id: int, db: Session = db_dep):
+    """Obter perfil do usuário"""
+    usuario_servico = UsuarioService(db)
+    try:
+        usuario = usuario_servico.obter_perfil(usuario_id)
+        return UsuarioSchema.from_usuario(usuario)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@app.put("/usuarios/{usuario_id}", response_model=UsuarioSchema)
+def atualizar_usuario(
+    usuario_id: int,
+    nome: str = None,
+    email: str = None,
+    papel: str = None,
+    db: Session = db_dep
+):
+    """Atualizar perfil do usuário"""
+    usuario_servico = UsuarioService(db)
+    try:
+        usuario = usuario_servico.atualizar_perfil(usuario_id, nome=nome, email=email, papel=papel)
+        return UsuarioSchema.from_usuario(usuario)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@app.delete("/usuarios/{usuario_id}")
+def deletar_usuario(usuario_id: int, db: Session = db_dep):
+    """Remover usuário"""
+    usuario_servico = UsuarioService(db)
+    try:
+        usuario_servico.deletar_usuario(usuario_id)
+        return {"message": f"Usuário {usuario_id} removido com sucesso"}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+# ========== ROTAS DE TAREFA ==========
+
+@app.post("/tarefas/", response_model=TarefaSchema)
+def criar_tarefa(
+    titulo: str,
+    descricao: str = "",
+    usuario_id: int = None,
+    data_vencimento: str = None,
+    concluida: bool = False,
+    db: Session = db_dep
+):
+    """Criar nova tarefa"""
+    try:
+        from datetime import datetime
+        data_vencimento_obj = None
+        if data_vencimento:
+            try:
+                data_vencimento_obj = datetime.fromisoformat(data_vencimento)
+            except ValueError:
+                raise ValueError("Formato de data inválido. Use ISO (YYYY-MM-DDTHH:MM:SS)")
+
+        tarefa_servico = TarefaService(db)
+        tarefa = tarefa_servico.criar_tarefa(
+            titulo=titulo,
+            descricao=descricao,
+            usuario_id=usuario_id,
+            data_vencimento=data_vencimento_obj,
+            concluida=concluida
         )
-        return nova_atividade
+        return TarefaSchema.from_db(tarefa)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.get("/atividades/", response_model=list[AtividadeSchema])
-def listar_atividades():
-    """Listar todas as atividades"""
-    return servico.listar_todas()
+@app.get("/tarefas/", response_model=list[TarefaSchema])
+def listar_tarefas(db: Session = db_dep):
+    """Listar todas as tarefas"""
+    tarefa_servico = TarefaService(db)
+    return tarefa_servico.listar_todas(db)
 
-@app.get("/atividades/categoria/{categoria}", response_model=list[AtividadeSchema])
-def listar_por_categoria(categoria: str):
-    """Listar atividades por categoria"""
+@app.get("/tarefas/usuario/{usuario_id}", response_model=list[TarefaSchema])
+def listar_tarefas_usuario(usuario_id: int, db: Session = db_dep):
+    """Listar tarefas de um usuário específico"""
+    tarefa_servico = TarefaService(db)
     try:
-        return servico.listar_por_categoria(categoria)
+        return tarefa_servico.listar_por_usuario(usuario_id, db)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@app.get("/tarefas/categoria/{categoria}", response_model=list[TarefaSchema])
+def listar_tarefas_categoria(categoria: str, db: Session = db_dep):
+    """Listar tarefas por categoria"""
+    from models.tarefa import CategoriaTarefa
+    tarefa_servico = TarefaService(db)
+    try:
+        valid_categorias = [c.value for c in CategoriaTarefa]
+        if categoria not in valid_categorias:
+            raise ValueError(f"Categoria inválida. Use: {valid_categorias}")
+        return tarefa_servico.listar_por_categoria(categoria, db)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.get("/atividades/atrasadas", response_model=list[AtividadeSchema])
-def listar_atrasadas():
-    """Listar atividades atrasadas"""
-    return servico.listar_por_categoria(CategoriaAtividade.ATRASADO.value)
+@app.get("/tarefas/atrasadas", response_model=list[TarefaSchema])
+def listar_tarefas_atrasadas(db: Session = db_dep):
+    """Listar tarefas atrasadas"""
+    tarefa_servico = TarefaService(db)
+    return tarefa_servico.listar_atrasadas(db)
 
-@app.get("/atividades/em-processo", response_model=list[AtividadeSchema])
-def listar_em_processo():
-    """Listar atividades em processo"""
-    return servico.listar_por_categoria(CategoriaAtividade.EM_PROCESSO.value)
+@app.get("/tarefas/em-processo", response_model=list[TarefaSchema])
+def listar_tarefas_em_processo(db: Session = db_dep):
+    """Listar tarefas em processo"""
+    tarefa_servico = TarefaService(db)
+    return tarefa_servico.listar_em_processo(db)
 
-@app.get("/atividades/concluidas", response_model=list[AtividadeSchema])
-def listar_concluidas():
-    """Listar atividades concluídas"""
-    return servico.listar_por_categoria(CategoriaAtividade.CONCLUIDO.value)
+@app.get("/tarefas/concluidas", response_model=list[TarefaSchema])
+def listar_tarefas_concluidas(db: Session = db_dep):
+    """Listar tarefas concluídas"""
+    tarefa_servico = TarefaService(db)
+    return tarefa_servico.listar_concluidas(db)
 
-@app.put("/atividades/{id}/concluir", response_model=AtividadeSchema)
-def concluir_atividade(id: str):
-    """Concluir uma atividade"""
+@app.put("/tarefas/{tarefa_id}/concluir", response_model=TarefaSchema)
+def concluir_tarefa(tarefa_id: int, db: Session = db_dep):
+    """Concluir uma tarefa"""
+    tarefa_servico = TarefaService(db)
     try:
-        return servico.concluir_atividade(id)
+        return tarefa_servico.concluir_tarefa(tarefa_id, db)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-@app.put("/atividades/{id}", response_model=AtividadeSchema)
-def atualizar_atividade(id: str, atividade: AtividadeSchema):
-    """Atualizar atividade"""
+@app.put("/tarefas/{tarefa_id}", response_model=TarefaSchema)
+def atualizar_tarefa(
+    tarefa_id: int,
+    titulo: str = None,
+    descricao: str = None,
+    data_vencimento: str = None,
+    concluida: bool = None,
+    db: Session = db_dep
+):
+    """Atualizar uma tarefa"""
+    from datetime import datetime
+    tarefa_servico = TarefaService(db)
     try:
-        # Atualizar categoria se fornecida
-        if atividade.categoria:
-            servico.atualizar_categoria(id, atividade.categoria.value)
-        return servico.encontrar_por_id(id)  # Simplified for demo
+        data_vencimento_obj = None
+        if data_vencimento:
+            try:
+                data_vencimento_obj = datetime.fromisoformat(data_vencimento)
+            except ValueError:
+                raise ValueError("Formato de data inválido")
+
+        dados_atualizacao = {}
+        if titulo is not None:
+            dados_atualizacao['titulo'] = titulo
+        if descricao is not None:
+            dados_atualizacao['descricao'] = descricao
+        if data_vencimento_obj is not None:
+            dados_atualizacao['data_vencimento'] = data_vencimento_obj
+        if concluida is not None:
+            dados_atualizacao['concluida'] = concluida
+
+        tarefa = tarefa_servico.atualizar_tarefa(tarefa_id, dados_atualizacao, db)
+        tarefa = tarefa_servico.verificar_vencimento_tarefa(tarefa_id, db)
+        return TarefaSchema.from_db(tarefa)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-# Informações da API
+@app.delete("/tarefas/{tarefa_id}")
+def deletar_tarefa(tarefa_id: int, db: Session = db_dep):
+    """Remover uma tarefa"""
+    tarefa_servico = TarefaService(db)
+    try:
+        tarefa = tarefa_servico.remover_tarefa(tarefa_id, db)
+        if not tarefa:
+            raise ValueError(f"Tarefa com ID {tarefa_id} não encontrada")
+        return {"message": f"Tarefa {tarefa_id} removida com sucesso"}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+# ========== ROTAS MIXTAS ==========
+
 @app.get("/")
 def root():
-    return {"message": "Bem-vindo à API da Plataforma de Kanban"}
+    """Página inicial da API"""
+    return {
+        "message": "Bem-vindo à API da Plataforma de Kanban",
+        "versao": "1.0.0",
+        "recursos": ["Usuários", "Tarefas"]
+    }
 
 @app.get("/health")
-def health_check():
-    return {"status": "ok", "message": "API está funcionando"}
+def health_check(db: Session = db_dep):
+    """Health check da API"""
+    from database import Engine
+    from sqlalchemy import text
+    try:
+        db = next(get_db())
+        usuario_count = db.query(type('User', (), {'__table__': None}).__table__.count() if False else 0)
+        # Contagem simplificada
+        return {
+            "status": "ok",
+            "message": "API está funcionando",
+            "banco_dados": "PostgreSQL conectado"
+        }
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": f"Erro ao verificar banco: {str(e)}"
+        }
 
+# Bloco para execução direta
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)

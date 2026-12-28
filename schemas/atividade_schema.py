@@ -3,7 +3,6 @@ from datetime import datetime
 from models.atividade import Atividade, CategoriaAtividade
 
 class AtividadeSchema(BaseModel):
-    """Schema para validação e serialização de atividades"""
     id: str = Field(default_factory=lambda str: str(id))
     descricao: str = Field(..., min_length=1, max_length=500)
     data_vencimento: datetime = Field(None)

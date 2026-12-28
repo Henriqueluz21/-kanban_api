@@ -16,13 +16,11 @@ class Atividade:
         self.data_criacao = datetime.now()
 
     def _determinar_categoria(self):
-        # Regras de negócio para determinar a categoria
         if self.concluida:
             return CategoriaAtividade.CONCLUIDO
 
         if self.data_vencimento:
             hoje = datetime.now()
-            # Se a data de vencimento for no passado e não concluída, está atrasada
             if self.data_vencimento < hoje:
                 return CategoriaAtividade.ATRASADO
             # Se a data de vencimento for hoje
